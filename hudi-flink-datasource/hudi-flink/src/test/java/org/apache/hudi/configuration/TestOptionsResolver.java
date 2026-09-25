@@ -27,12 +27,14 @@ import org.apache.hudi.common.model.HoodieFailedWritesCleaningPolicy;
 import org.apache.hudi.common.model.HoodieTableType;
 import org.apache.hudi.common.model.WriteConcurrencyMode;
 import org.apache.hudi.common.model.WriteOperationType;
+import org.apache.hudi.common.table.HoodieTableConfig;
 import org.apache.hudi.common.table.cdc.HoodieCDCSupplementalLoggingMode;
 import org.apache.hudi.common.table.timeline.TimelineUtils.HollowCommitHandling;
 import org.apache.hudi.config.HoodieCleanConfig;
 import org.apache.hudi.config.HoodieWriteConfig;
 import org.apache.hudi.exception.HoodieException;
 import org.apache.hudi.index.HoodieIndex;
+import org.apache.hudi.keygen.constant.ComplexKeyGenEncoding;
 import org.apache.hudi.keygen.constant.KeyGeneratorOptions;
 import org.apache.hudi.sink.buffer.BufferMemoryType;
 import org.apache.hudi.utils.TestConfigurations;
@@ -328,6 +330,11 @@ public class TestOptionsResolver {
     assertTrue(OptionsResolver.allowCommitOnEmptyBatch(conf));
     conf.setString(HoodieWriteConfig.COMPLEX_KEYGEN_NEW_ENCODING.key(), "true");
     assertTrue(OptionsResolver.useComplexKeygenNewEncoding(conf));
+    assertFalse(OptionsResolver.getComplexKeygenEncoding(conf).isPresent());
+    conf.setString(HoodieTableConfig.COMPLEX_KEYGEN_ENCODING.key(), "value_only");
+    assertEquals(ComplexKeyGenEncoding.VALUE_ONLY, OptionsResolver.getComplexKeygenEncoding(conf).get());
+    conf.setString(HoodieTableConfig.COMPLEX_KEYGEN_ENCODING.key(), "FIELD_PREFIXED");
+    assertEquals(ComplexKeyGenEncoding.FIELD_PREFIXED, OptionsResolver.getComplexKeygenEncoding(conf).get());
   }
 
   @Test
