@@ -30,6 +30,7 @@ import org.apache.hudi.stats.HoodieColumnRangeMetadata;
 import org.apache.hudi.stats.ValueMetadata;
 
 import org.apache.avro.Schema;
+import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.avro.generic.IndexedRecord;
 import org.junit.jupiter.api.Test;
@@ -47,6 +48,9 @@ import static org.apache.hudi.metadata.HoodieIndexVersion.V1;
 import static org.apache.hudi.metadata.HoodieMetadataPayload.SECONDARY_INDEX_RECORD_KEY_SEPARATOR;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -366,6 +370,49 @@ public class TestHoodieMetadataPayload extends HoodieCommonTestHarness {
 
     assertEquals(bloomFilterPayload.getBloomFilterMetadata().get(),
         ((GenericRecord) projectedRecord).get("BloomFilterMetadata"));
+  }
+
+  private static HoodieMetadataPayload newBloomFilterPayload() {
+    return HoodieMetadataPayload.createBloomFilterMetadataRecord(
+        PARTITION_NAME, "file-id_1-0-1_20240101000000000.parquet", "20240101000000000", "SIMPLE",
+        ByteBuffer.wrap("bloom-data".getBytes()), false).getData();
+  }
+
+  @Test
+  public void testInsertValueReturnsGeneratedRecordUnlessSchemaHasMetaFields() throws IOException {
+    HoodieMetadataPayload payload = newBloomFilterPayload();
+
+    // The class schema singleton (and no schema) takes the reference-equality fast path and returns the generated record.
+    IndexedRecord fastPath = payload.getInsertValue(HoodieMetadataRecord.getClassSchema()).get();
+    assertInstanceOf(HoodieMetadataRecord.class, fastPath);
+    // Implied by the check above (the generated class returns SCHEMA$ from both accessors); pins the invariant.
+    assertSame(HoodieMetadataRecord.getClassSchema(), fastPath.getSchema());
+    assertInstanceOf(HoodieMetadataRecord.class, payload.getInsertValue(null).get());
+
+    // A schema with the metadata fields takes the slow path, which fills a GenericRecord at the metadata-field offsets.
+    Schema withMetaFields = HoodieSchemaUtils.addMetadataFields(
+        HoodieSchema.fromAvroSchema(HoodieMetadataRecord.getClassSchema())).toAvroSchema();
+    assertInstanceOf(GenericData.Record.class, payload.getInsertValue(withMetaFields).get());
+
+    // An equal but distinct copy of the bare class schema, for example one parsed from its string form on an
+    // executor, has no metadata fields either, so it also gets the generated record.
+    Schema equalCopy = new Schema.Parser().parse(HoodieMetadataRecord.getClassSchema().toString());
+    assertEquals(HoodieMetadataRecord.getClassSchema(), equalCopy);
+    assertInstanceOf(HoodieMetadataRecord.class, payload.getInsertValue(equalCopy).get());
+
+    // So does a schema without meta fields that differs from the class schema, such as an older one without the last
+    // field, SecondaryIndexMetadata.
+    Schema classSchema = HoodieMetadataRecord.getClassSchema();
+    List<Schema.Field> olderFields = new ArrayList<>();
+    for (Schema.Field field : classSchema.getFields().subList(0, classSchema.getFields().size() - 1)) {
+      olderFields.add(new Schema.Field(field.name(), field.schema(), field.doc(), field.defaultVal()));
+    }
+    Schema olderSchema = Schema.createRecord(
+        classSchema.getName(), classSchema.getDoc(), classSchema.getNamespace(), false, olderFields);
+    assertNull(olderSchema.getField("SecondaryIndexMetadata"));
+    IndexedRecord fromOlderSchema = payload.getInsertValue(olderSchema).get();
+    assertInstanceOf(HoodieMetadataRecord.class, fromOlderSchema);
+    assertEquals(payload.getBloomFilterMetadata().get(), ((HoodieMetadataRecord) fromOlderSchema).getBloomFilterMetadata());
   }
 
   @Test
